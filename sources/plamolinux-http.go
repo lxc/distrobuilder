@@ -51,7 +51,17 @@ func (s *plamolinux) Run() error {
 	for _, p := range paths {
 		u.Path = p
 
-		pkgDir, err = s.downloadFiles(s.definition.Image, u.String(), ignoredPkgs)
+		pkgDir, err = s.downloadFiles(s.definition.Image, u.String(), ignoredPkgs, nil)
+		if err != nil {
+			return fmt.Errorf("Failed to download packages: %w", err)
+		}
+	}
+
+	if release >= 7 {
+		// iproute2 in 00_base depends on libmnl.
+		u.Path = path.Join(mirrorPath, "01_minimum")
+
+		_, err = s.downloadFiles(s.definition.Image, u.String(), nil, []string{"libmnl"})
 		if err != nil {
 			return fmt.Errorf("Failed to download packages: %w", err)
 		}
@@ -135,7 +145,7 @@ done
 	return nil
 }
 
-func (s *plamolinux) downloadFiles(def shared.DefinitionImage, URL string, ignoredPkgs []string) (string, error) {
+func (s *plamolinux) downloadFiles(def shared.DefinitionImage, URL string, ignoredPkgs []string, onlyPkgs []string) (string, error) {
 	doc, err := htmlquery.LoadURL(URL)
 	if err != nil {
 		return "", fmt.Errorf("Failed to load URL %q: %w", URL, err)
@@ -158,6 +168,10 @@ func (s *plamolinux) downloadFiles(def shared.DefinitionImage, URL string, ignor
 				continue
 			}
 
+			if len(onlyPkgs) > 0 && !slices.Contains(onlyPkgs, pkgName) {
+				continue
+			}
+
 			// package
 			dir, err = s.DownloadHash(def, fmt.Sprintf("%s/%s", URL, target), "", nil)
 			if err != nil {
@@ -172,7 +186,7 @@ func (s *plamolinux) downloadFiles(def shared.DefinitionImage, URL string, ignor
 
 			u.Path = path.Join(u.Path, target)
 
-			return s.downloadFiles(def, u.String(), ignoredPkgs)
+			return s.downloadFiles(def, u.String(), ignoredPkgs, onlyPkgs)
 		}
 	}
 
