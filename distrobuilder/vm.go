@@ -85,7 +85,8 @@ func (v *vm) findRootfsDevUUID() (string, string, error) {
 		return "", "", fmt.Errorf("No rootfs device UUID found")
 	}
 
-	return rootUUID, partUUID, nil
+	// Hooks expect values usable as root= arguments.
+	return "UUID=" + rootUUID, "PARTUUID=" + partUUID, nil
 }
 
 func (v *vm) createEmptyDiskImage() error {
