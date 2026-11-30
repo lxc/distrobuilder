@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flosch/pongo2/v6"
 	incus "github.com/lxc/incus/v7/shared/util"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
@@ -39,7 +37,7 @@ type cmdRepackWindows struct {
 
 func init() {
 	// Filters should be registered in the init() function
-	_ = pongo2.RegisterFilter("toHex", toHex)
+	_ = windows.RegisterTemplateFilters()
 }
 
 func (c *cmdRepackWindows) command() *cobra.Command {
@@ -443,28 +441,6 @@ func (c *cmdRepackWindows) checkDependencies() error {
 	}
 
 	return nil
-}
-
-// toHex is a pongo2 filter which converts the provided value to a hex value understood by the Windows registry.
-func toHex(in *pongo2.Value, param *pongo2.Value) (out *pongo2.Value, err *pongo2.Error) {
-	dst := make([]byte, hex.EncodedLen(len(in.String())))
-	hex.Encode(dst, []byte(in.String()))
-
-	var builder strings.Builder
-
-	for i := 0; i < len(dst); i += 2 {
-		_, err := builder.Write(dst[i : i+2])
-		if err != nil {
-			return &pongo2.Value{}, &pongo2.Error{Sender: "filter:toHex", OrigError: err}
-		}
-
-		_, err = builder.WriteString(",00,")
-		if err != nil {
-			return &pongo2.Value{}, &pongo2.Error{Sender: "filter:toHex", OrigError: err}
-		}
-	}
-
-	return pongo2.AsValue(strings.TrimSuffix(builder.String(), ",")), nil
 }
 
 // parseAddDir splits an --add-dir value into a host source directory and a
