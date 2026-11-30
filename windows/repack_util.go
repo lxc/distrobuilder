@@ -494,10 +494,19 @@ func (r *RepackUtil) modifyWimIndex(wimFile string, index int, name string, driv
 		}
 	}
 
+	stagingDir, err := os.MkdirTemp(r.cacheDir, "wim-staging-")
+	if err != nil {
+		return fmt.Errorf("Failed to create staging directory: %w", err)
+	}
+
+	defer func() {
+		_ = os.RemoveAll(stagingDir)
+	}()
+
 	success := false
 	logger.Info("Mounting")
 	// Mount wim file
-	err := shared.RunCommand(r.ctx, nil, nil, "wimlib-imagex", "mountrw", wimFile, wimIndex, wimPath, "--allow-other")
+	err = shared.RunCommand(r.ctx, nil, nil, "wimlib-imagex", "mountrw", wimFile, wimIndex, wimPath, "--allow-other", "--staging-dir="+stagingDir)
 	if err != nil {
 		return fmt.Errorf("Failed to mount %q: %w", wimName, err)
 	}
