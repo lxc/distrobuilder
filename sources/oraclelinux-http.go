@@ -42,45 +42,55 @@ func (s *oraclelinux) Run() error {
 	if len(updates) == 0 {
 		s.logger.Info("Trying to find updates through iteration")
 
-		fname = fmt.Sprintf("%s-boot.iso", s.architecture)
+		// The UEK image is the only boot image on aarch64.
+		isoType := "boot"
+		if s.architecture == "aarch64" {
+			isoType = "boot-uek"
+		}
+
+		found := false
 
 		// Try finding updates through iteration.
-		for i := 10; i >= 0; i-- {
+		for i := 10; i >= 0 && !found; i-- {
 			latestUpdate = fmt.Sprintf("u%d", i)
 
-			if s.definition.Image.Release == "9" || s.definition.Image.Release == "10" {
-				switch s.architecture {
-				case "x86_64":
-					fname = fmt.Sprintf("OracleLinux-R%s-U%d-%s-boot.iso",
-						s.definition.Image.Release, i, s.architecture)
-				case "aarch64":
-					fname = fmt.Sprintf("OracleLinux-R%s-U%d-%s-dvd.iso",
-						s.definition.Image.Release, i, s.architecture)
-				}
+			candidates := []string{
+				fmt.Sprintf("OracleLinux-R%s-U%d-%s-%s.iso", s.definition.Image.Release, i, s.architecture, isoType),
+				fmt.Sprintf("%s-%s.iso", s.architecture, isoType),
 			}
 
-			fullURL := fmt.Sprintf("%s/%s/%s/%s", baseURL, latestUpdate, s.architecture, fname)
+			for _, candidate := range candidates {
+				fullURL := fmt.Sprintf("%s/%s/%s/%s", baseURL, latestUpdate, s.architecture, candidate)
 
-			var (
-				resp *http.Response
-				err  error
-			)
+				var resp *http.Response
 
-			err = shared.Retry(func() error {
-				resp, err = s.client.Head(fullURL)
+				err = shared.Retry(func() error {
+					var err error
+
+					resp, err = s.client.Head(fullURL)
+					if err != nil {
+						return errors.New("")
+					}
+
+					return nil
+				}, 3)
 				if err != nil {
-					return errors.New("")
+					continue
 				}
 
-				return nil
-			}, 3)
-			if err != nil {
-				continue
-			}
+				_ = resp.Body.Close()
 
-			if resp.StatusCode == http.StatusOK {
-				break
+				if resp.StatusCode == http.StatusOK {
+					fname = candidate
+					found = true
+
+					break
+				}
 			}
+		}
+
+		if !found {
+			return fmt.Errorf("Failed to find a boot ISO under %q", baseURL)
 		}
 	}
 
