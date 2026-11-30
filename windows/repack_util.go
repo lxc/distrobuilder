@@ -179,6 +179,10 @@ func (r *RepackUtil) GetDriverVersion(infPath string) (string, error) {
 
 // InjectDrivers injects drivers from driverPath into the windowsRootPath.
 func (r *RepackUtil) InjectDrivers(windowsRootPath string, driverPath string) error {
+	return r.injectDrivers(windowsRootPath, driverPath, false)
+}
+
+func (r *RepackUtil) injectDrivers(windowsRootPath string, driverPath string, skipDebugSymbols bool) error {
 	dirs, err := r.getWindowsDirectories(windowsRootPath)
 	if err != nil {
 		return fmt.Errorf("Failed to get required Windows directories under path '%s': %w", windowsRootPath, err)
@@ -202,9 +206,14 @@ func (r *RepackUtil) InjectDrivers(windowsRootPath string, driverPath string) er
 			}
 		}
 
+		var skipPDB func(path string) bool
+		if skipDebugSymbols {
+			skipPDB = func(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdb") }
+		}
+
 		// Copy the entire installer to the OEM path.
 		oemPath := filepath.Join(windowsRootPath, "Program Files", "Virtio-Win", driverName)
-		err = shared.CopyDir(sourceDir, oemPath)
+		err = shared.CopyDir(sourceDir, oemPath, skipPDB)
 		if err != nil {
 			return err
 		}
@@ -518,8 +527,8 @@ func (r *RepackUtil) modifyWimIndex(wimFile string, index int, name string, driv
 	}()
 
 	logger.Info("Modifying")
-	// Create registry entries and copy files
-	err = r.InjectDrivers(wimPath, driverPath)
+	// Create registry entries and copy files, and skip pdb files to keep the WIM small.
+	err = r.injectDrivers(wimPath, driverPath, true)
 	if err != nil {
 		return fmt.Errorf("Failed to inject drivers: %w", err)
 	}

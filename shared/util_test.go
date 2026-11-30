@@ -339,6 +339,24 @@ func TestFindAllMatches(t *testing.T) {
 	}
 }
 
+func TestCopyDir(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+
+	for _, name := range []string{"netkvm.sys", "netkvm.PDB", "sub/netkvmco.pdb", "sub/netkvmco.exe"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(src, filepath.Dir(name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(src, name), []byte(name), 0o644))
+	}
+
+	err := CopyDir(src, dst, func(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdb") })
+	require.NoError(t, err)
+
+	require.FileExists(t, filepath.Join(dst, "netkvm.sys"))
+	require.FileExists(t, filepath.Join(dst, "sub", "netkvmco.exe"))
+	require.NoFileExists(t, filepath.Join(dst, "netkvm.PDB"))
+	require.NoFileExists(t, filepath.Join(dst, "sub", "netkvmco.pdb"))
+}
+
 func TestRunScript(t *testing.T) {
 	// Behaves as vm.memfd_noexec=2, where memfd_create refuses executable memfds.
 	memfdDenied := func(string, int) (int, error) {
