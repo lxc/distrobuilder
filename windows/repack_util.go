@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -251,100 +252,24 @@ func (r *RepackUtil) injectDrivers(windowsRootPath string, driverPath string, sk
 
 	logger := r.logger
 
+	copyFile := func(src string, dst string) error {
+		err := os.MkdirAll(filepath.Dir(dst), 0o755)
+		if err != nil {
+			return err
+		}
+
+		return shared.Copy(src, dst)
+	}
+
 	driversRegistry := "Windows Registry Editor Version 5.00"
 	systemRegistry := "Windows Registry Editor Version 5.00"
 	softwareRegistry := "Windows Registry Editor Version 5.00"
 	for driverName, driverInfo := range Drivers {
 		logger.WithField("driver", driverName).Debug("Injecting driver")
-		var infFilename, driverVersion string
 		sourceDir := filepath.Join(driverPath, driverName, r.windowsVersion, r.windowsArchitecture)
-		targetBaseDir := filepath.Join(dirs["filerepository"], driverInfo.PackageName)
-		if !incus.PathExists(targetBaseDir) {
-			err := os.MkdirAll(targetBaseDir, 0o755)
-			if err != nil {
-				logger.Error(err)
-				return err
-			}
-		}
-
-		var skipPDB func(path string) bool
-		if skipDebugSymbols {
-			skipPDB = func(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdb") }
-		}
-
-		// Copy the entire installer to the OEM path.
-		oemPath := filepath.Join(windowsRootPath, "Program Files", "Virtio-Win", driverName)
-		err = shared.CopyDir(sourceDir, oemPath, skipPDB)
+		infSource, infFilename, err := r.copyDriverFiles(windowsRootPath, dirs, driverName, driverInfo, sourceDir, skipDebugSymbols, copyFile)
 		if err != nil {
 			return err
-		}
-
-		// Special cases introduced with viosock.
-		// Ideally we should parse the .inf file for DestinationDirs and CopyFiles sections if special cases start adding up.
-		for ext, dir := range map[string]string{"svc.exe": dirs["system32"], "lib_x64.dll": dirs["system32"], "lib_x86.dll": dirs["syswow64"]} {
-			sourceMatches, err := shared.FindAllMatches(sourceDir, fmt.Sprintf("*%s", ext))
-			if err != nil {
-				logger.Debugf("failed to find first match %q %q", driverName, ext)
-				continue
-			}
-
-			for _, sourcePath := range sourceMatches {
-				targetName := filepath.Base(sourcePath)
-				if strings.HasSuffix(ext, ".dll") {
-					idx := strings.LastIndex(targetName, "_")
-					if idx < 0 {
-						logger.Debugf("Unexpected lib dll for %q: %q", driverName, targetName)
-						continue
-					}
-
-					targetName = targetName[:idx] + ".dll"
-				}
-
-				targetPath := filepath.Join(dir, targetName)
-				if err = shared.Copy(sourcePath, targetPath); err != nil {
-					return err
-				}
-			}
-		}
-
-		for ext, dir := range map[string]string{"inf": dirs["inf"], "cat": dirs["drivers"], "dll": dirs["drivers"], "exe": dirs["drivers"], "sys": dirs["drivers"]} {
-			sourceMatches, err := shared.FindAllMatches(sourceDir, fmt.Sprintf("*.%s", ext))
-			if err != nil {
-				logger.Debugf("failed to find first match %q %q", driverName, ext)
-				continue
-			}
-
-			for _, sourcePath := range sourceMatches {
-				targetName := filepath.Base(sourcePath)
-				targetPath := filepath.Join(targetBaseDir, targetName)
-				if err = shared.Copy(sourcePath, targetPath); err != nil {
-					return err
-				}
-
-				if ext == "cat" || ext == "exe" {
-					continue
-				} else if ext == "inf" {
-					targetName = "oem-" + targetName
-					infFilename = targetName
-					driverVersion, err = r.GetDriverVersion(sourcePath)
-					if err != nil {
-						return err
-					}
-				}
-
-				targetPath = filepath.Join(dir, targetName)
-
-				// Older versions of Windows don't have a DriverDatabase registry, and will try to re-install all newly detected .inf files, expecting all additional files to be in the same directory.
-				if slices.Contains(LegacyWindowsVersions, r.windowsVersion) && ext != "inf" {
-					if err = shared.Copy(sourcePath, filepath.Join(dirs["inf"], targetName)); err != nil {
-						return err
-					}
-				}
-
-				if err = shared.Copy(sourcePath, targetPath); err != nil {
-					return err
-				}
-			}
 		}
 
 		switch r.windowsVersion {
@@ -358,6 +283,11 @@ func (r *RepackUtil) injectDrivers(windowsRootPath string, driverPath string, sk
 		if infFilename == "" {
 			logger.WithFields(logrus.Fields{"driver": driverName, "version": r.windowsVersion}).Warn("Skipping driver not supported by Windows version")
 			continue
+		}
+
+		driverVersion, err := r.GetDriverVersion(infSource)
+		if err != nil {
+			return err
 		}
 
 		classGuid, err := ParseDriverClassGuid(driverName, filepath.Join(dirs["inf"], infFilename))
@@ -484,6 +414,102 @@ func (r *RepackUtil) injectDrivers(windowsRootPath string, driverPath string, sk
 	}
 
 	return nil
+}
+
+// copyDriverFiles copies the files of a driver into the Windows tree using copyFile, returning the source path and installed name of its inf file.
+func (r *RepackUtil) copyDriverFiles(windowsRootPath string, dirs map[string]string, driverName string, driverInfo DriverInfo, sourceDir string, skipDebugSymbols bool, copyFile func(src string, dst string) error) (string, string, error) {
+	logger := r.logger
+	var infSource, infFilename string
+	targetBaseDir := filepath.Join(dirs["filerepository"], driverInfo.PackageName)
+
+	// Copy the entire installer to the OEM path.
+	oemPath := filepath.Join(windowsRootPath, "Program Files", "Virtio-Win", driverName)
+	err := filepath.WalkDir(sourceDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() || (skipDebugSymbols && strings.EqualFold(filepath.Ext(path), ".pdb")) {
+			return nil
+		}
+
+		rel, err := filepath.Rel(sourceDir, path)
+		if err != nil {
+			return err
+		}
+
+		return copyFile(path, filepath.Join(oemPath, rel))
+	})
+	if err != nil {
+		return "", "", err
+	}
+
+	// Special cases introduced with viosock.
+	// Ideally we should parse the .inf file for DestinationDirs and CopyFiles sections if special cases start adding up.
+	for ext, dir := range map[string]string{"svc.exe": dirs["system32"], "lib_x64.dll": dirs["system32"], "lib_x86.dll": dirs["syswow64"]} {
+		sourceMatches, err := shared.FindAllMatches(sourceDir, fmt.Sprintf("*%s", ext))
+		if err != nil {
+			logger.Debugf("failed to find first match %q %q", driverName, ext)
+			continue
+		}
+
+		for _, sourcePath := range sourceMatches {
+			targetName := filepath.Base(sourcePath)
+			if strings.HasSuffix(ext, ".dll") {
+				idx := strings.LastIndex(targetName, "_")
+				if idx < 0 {
+					logger.Debugf("Unexpected lib dll for %q: %q", driverName, targetName)
+					continue
+				}
+
+				targetName = targetName[:idx] + ".dll"
+			}
+
+			err = copyFile(sourcePath, filepath.Join(dir, targetName))
+			if err != nil {
+				return "", "", err
+			}
+		}
+	}
+
+	for ext, dir := range map[string]string{"inf": dirs["inf"], "cat": dirs["drivers"], "dll": dirs["drivers"], "exe": dirs["drivers"], "sys": dirs["drivers"]} {
+		sourceMatches, err := shared.FindAllMatches(sourceDir, fmt.Sprintf("*.%s", ext))
+		if err != nil {
+			logger.Debugf("failed to find first match %q %q", driverName, ext)
+			continue
+		}
+
+		for _, sourcePath := range sourceMatches {
+			targetName := filepath.Base(sourcePath)
+			err = copyFile(sourcePath, filepath.Join(targetBaseDir, targetName))
+			if err != nil {
+				return "", "", err
+			}
+
+			if ext == "cat" || ext == "exe" {
+				continue
+			} else if ext == "inf" {
+				targetName = "oem-" + targetName
+				infSource = sourcePath
+				infFilename = targetName
+			}
+
+			// Older versions of Windows don't have a DriverDatabase registry, and will try to re-install all newly detected .inf files, expecting all additional files to be in the same directory.
+			if slices.Contains(LegacyWindowsVersions, r.windowsVersion) && ext != "inf" {
+				err = copyFile(sourcePath, filepath.Join(dirs["inf"], targetName))
+				if err != nil {
+					return "", "", err
+				}
+			}
+
+			err = copyFile(sourcePath, filepath.Join(dir, targetName))
+			if err != nil {
+				return "", "", err
+			}
+		}
+	}
+
+	return infSource, infFilename, nil
 }
 
 func (r *RepackUtil) updateRegistry(ctx context.Context, dir string, hive string, updates string) error {
