@@ -99,7 +99,7 @@ func FindAllMatches(dir string, elem ...string) (matches []string, err error) {
 }
 
 // CopyDir copies the contents of src to dst.
-func CopyDir(src string, dst string) error {
+func CopyDir(src string, dst string, skipFuncs ...func(path string) bool) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -114,6 +114,12 @@ func CopyDir(src string, dst string) error {
 
 		if d.IsDir() {
 			return os.MkdirAll(dstRel, 0o755)
+		}
+
+		for _, skip := range skipFuncs {
+			if skip != nil && skip(path) {
+				return nil
+			}
 		}
 
 		return Copy(path, dstRel)
