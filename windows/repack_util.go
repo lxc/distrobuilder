@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Microsoft/go-winio/pkg/guid"
@@ -27,6 +29,8 @@ type RepackUtil struct {
 	logger              *logrus.Logger
 	windowsVersion      string
 	windowsArchitecture string
+	stdout              io.Writer
+	stderr              io.Writer
 }
 
 // NewRepackUtil returns a new RepackUtil object.
@@ -44,11 +48,68 @@ func (r *RepackUtil) SetWindowsVersionArchitecture(windowsVersion string, window
 	r.windowsArchitecture = windowsArchitecture
 }
 
+// SetOutput sets where the output of external commands is written, defaulting to the process's own stdout and stderr when nil.
+// Passing the same writer for both merges the two streams.
+func (r *RepackUtil) SetOutput(stdout io.Writer, stderr io.Writer) {
+	r.stdout = stdout
+	r.stderr = stderr
+}
+
+// teeWriter combines two optional writers, returning nil when both are nil.
+func teeWriter(a io.Writer, b io.Writer) io.Writer {
+	if a == nil {
+		return b
+	}
+
+	if b == nil {
+		return a
+	}
+
+	return io.MultiWriter(a, b)
+}
+
+// lockedWriter serializes writes that share a mutex.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+// Write writes p to the underlying writer while holding the shared mutex.
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.w.Write(p)
+}
+
+// commandOutput returns ctx and a stdout writer which send command output to the configured writers, and to stdoutCapture and stderrCapture when set.
+// A nil stdout writer and an unchanged ctx leave the command on the process's own stdout and stderr.
+func (r *RepackUtil) commandOutput(ctx context.Context, stdoutCapture io.Writer, stderrCapture io.Writer) (context.Context, io.Writer) {
+	// Both streams are copied concurrently and may share writers, so serialize their writes.
+	mu := &sync.Mutex{}
+	lock := func(w io.Writer) io.Writer {
+		if w == nil {
+			return nil
+		}
+
+		return &lockedWriter{mu: mu, w: w}
+	}
+
+	stdout := lock(teeWriter(stdoutCapture, r.stdout))
+	stderr := lock(teeWriter(stderrCapture, r.stderr))
+	if stderr != nil {
+		ctx = context.WithValue(ctx, shared.ContextKeyStderr, stderr)
+	}
+
+	return ctx, stdout
+}
+
 // GetWimInfo returns information about the specified wim file.
 func (r *RepackUtil) GetWimInfo(wimFile string) (WimInfo, error) {
 	wimName := filepath.Base(wimFile)
 	var buf bytes.Buffer
-	err := shared.RunCommand(r.ctx, nil, &buf, "wimlib-imagex", "info", wimFile)
+	ctx, stdout := r.commandOutput(r.ctx, &buf, nil)
+	err := shared.RunCommand(ctx, nil, stdout, "wimlib-imagex", "info", wimFile)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to retrieve wim %q information: %w", wimName, err)
 	}
@@ -442,7 +503,8 @@ func (r *RepackUtil) updateRegistry(ctx context.Context, dir string, hive string
 
 	r.logger.WithField("hivefile", hive).Debug("Updating Windows registry")
 	b := bytes.Buffer{}
-	err = shared.RunCommand(context.WithValue(ctx, shared.ContextKeyStderr, &b), strings.NewReader(updates), &b, "hivexregedit", "--merge", fmt.Sprintf("--prefix='HKEY_LOCAL_MACHINE\\%s'", hive), filepath.Join(dir, hive))
+	cmdCtx, stdout := r.commandOutput(ctx, &b, &b)
+	err = shared.RunCommand(cmdCtx, strings.NewReader(updates), stdout, "hivexregedit", "--merge", fmt.Sprintf("--prefix='HKEY_LOCAL_MACHINE\\%s'", hive), filepath.Join(dir, hive))
 	if err != nil {
 		return fmt.Errorf("Failed to edit Windows %q registry (%q): %w", hive, b.String(), err)
 	}
@@ -515,14 +577,15 @@ func (r *RepackUtil) modifyWimIndex(wimFile string, index int, name string, driv
 	success := false
 	logger.Info("Mounting")
 	// Mount wim file
-	err = shared.RunCommand(r.ctx, nil, nil, "wimlib-imagex", "mountrw", wimFile, wimIndex, wimPath, "--allow-other", "--staging-dir="+stagingDir)
+	ctx, stdout := r.commandOutput(r.ctx, nil, nil)
+	err = shared.RunCommand(ctx, nil, stdout, "wimlib-imagex", "mountrw", wimFile, wimIndex, wimPath, "--allow-other", "--staging-dir="+stagingDir)
 	if err != nil {
 		return fmt.Errorf("Failed to mount %q: %w", wimName, err)
 	}
 
 	defer func() {
 		if !success {
-			_ = shared.RunCommand(r.ctx, nil, nil, "wimlib-imagex", "unmount", wimPath)
+			_ = shared.RunCommand(ctx, nil, stdout, "wimlib-imagex", "unmount", wimPath)
 		}
 	}()
 
@@ -534,7 +597,7 @@ func (r *RepackUtil) modifyWimIndex(wimFile string, index int, name string, driv
 	}
 
 	logger.Info("Unmounting")
-	err = shared.RunCommand(r.ctx, nil, nil, "wimlib-imagex", "unmount", wimPath, "--commit")
+	err = shared.RunCommand(ctx, nil, stdout, "wimlib-imagex", "unmount", wimPath, "--commit")
 	if err != nil {
 		return fmt.Errorf("Failed to unmount WIM image %q: %w", wimName, err)
 	}
