@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	incus "github.com/lxc/incus/v7/shared/util"
@@ -133,6 +134,12 @@ func (g *incusAgent) handleSystemd() error {
 		systemdPath = filepath.Join("/", "usr", "lib", "systemd")
 	}
 
+	// A failed setup on a non-Incus host then skips the unit rather than failing it, ExecCondition= needs systemd 243.
+	setupDirective := "ExecStartPre"
+	if g.systemdVersion() >= 243 {
+		setupDirective = "ExecCondition"
+	}
+
 	incusAgentServiceUnit := fmt.Sprintf(`[Unit]
 Description=Incus - agent
 Documentation=https://linuxcontainers.org/incus/docs/main/
@@ -142,13 +149,13 @@ DefaultDependencies=no
 [Service]
 Type=notify
 WorkingDirectory=-/run/incus_agent
-ExecStartPre=%s/incus-agent-setup
+%s=%s/incus-agent-setup
 ExecStart=/run/incus_agent/incus-agent
 Restart=on-failure
 RestartSec=5s
 StartLimitInterval=60
 StartLimitBurst=10
-`, systemdPath)
+`, setupDirective, systemdPath)
 
 	path := filepath.Join(g.sourceDir, systemdPath, "system", "incus-agent.service")
 
@@ -177,7 +184,78 @@ StartLimitBurst=10
 		return fmt.Errorf("Failed to write file %q: %w", filepath.Join(g.sourceDir, udevPath, "99-incus-agent.rules"), err)
 	}
 
+	return g.handleCloudInit(systemdPath)
+}
+
+// handleCloudInit lets cloud-init consume the seed written by the agent on the same boot.
+func (g *incusAgent) handleCloudInit(systemdPath string) error {
+	if !incus.PathExists(filepath.Join(g.sourceDir, "etc", "cloud")) {
+		return nil
+	}
+
+	// Pull the agent in ahead of cloud-init's local stage, udev only starts it once the virtio port shows up.
+	dropInDir := filepath.Join(g.sourceDir, systemdPath, "system", "cloud-init-local.service.d")
+
+	err := os.MkdirAll(dropInDir, 0o755)
+	if err != nil {
+		return fmt.Errorf("Failed to create directory %q: %w", dropInDir, err)
+	}
+
+	dropIn := `[Unit]
+Wants=incus-agent.service
+After=incus-agent.service
+`
+
+	path := filepath.Join(dropInDir, "10-incus-agent.conf")
+
+	err = os.WriteFile(path, []byte(dropIn), 0o644)
+	if err != nil {
+		return fmt.Errorf("Failed to write file %q: %w", path, err)
+	}
+
+	return g.writeCloudInitOrderedMarker()
+}
+
+// writeCloudInitOrderedMarker tells the agent that it runs ahead of cloud-init's local stage, so no reboot is needed.
+func (g *incusAgent) writeCloudInitOrderedMarker() error {
+	if !incus.PathExists(filepath.Join(g.sourceDir, "etc", "cloud")) {
+		return nil
+	}
+
+	markerDir := filepath.Join(g.sourceDir, "usr", "lib", "incus")
+
+	err := os.MkdirAll(markerDir, 0o755)
+	if err != nil {
+		return fmt.Errorf("Failed to create directory %q: %w", markerDir, err)
+	}
+
+	path := filepath.Join(markerDir, "agent-cloud-init-ordered")
+
+	err = os.WriteFile(path, nil, 0o644)
+	if err != nil {
+		return fmt.Errorf("Failed to write file %q: %w", path, err)
+	}
+
 	return nil
+}
+
+// systemdVersion returns the major version of systemd in the rootfs, or 0 if it can't be found.
+func (g *incusAgent) systemdVersion() int {
+	for _, dir := range []string{"lib/systemd", "usr/lib/systemd", "usr/lib64/systemd", "usr/lib/*/systemd"} {
+		matches, _ := filepath.Glob(filepath.Join(g.sourceDir, dir, "libsystemd-shared-*.so"))
+		for _, match := range matches {
+			version := strings.TrimPrefix(filepath.Base(match), "libsystemd-shared-")
+			version, _, _ = strings.Cut(version, ".")
+			version, _, _ = strings.Cut(version, "-")
+
+			major, err := strconv.Atoi(version)
+			if err == nil {
+				return major
+			}
+		}
+	}
+
+	return 0
 }
 
 func (g *incusAgent) handleOpenRC() error {
@@ -208,11 +286,25 @@ depend() {
 		return fmt.Errorf("Failed to create symlink %q: %w", filepath.Join(g.sourceDir, "/etc/runlevels/default/incus-agent"), err)
 	}
 
+	// Runs in the boot runlevel so templates, including the cloud-init seed, land before cloud-init starts.
 	incusConfigShareMountScript := `#!/sbin/openrc-run
 
 description="Incus - agent - setup"
-command=/usr/local/bin/incus-agent-setup
-required_dirs=/dev/virtio-ports/
+
+depend() {
+	need localmount
+	after localmount modules
+	before cloud-init-ds-identify cloud-init-local hostname
+}
+
+start() {
+	ebegin "Setting up the Incus agent"
+	/usr/local/bin/incus-agent-setup || { eend 1; return 1; }
+
+	# Agents without --apply-templates seed later from the default runlevel instead.
+	(cd /run/incus_agent && ./incus-agent --apply-templates) || true
+	eend 0
+}
 `
 
 	err = os.WriteFile(filepath.Join(g.sourceDir, "/etc/init.d/incus-agent-setup"), []byte(incusConfigShareMountScript), 0o755)
@@ -220,9 +312,9 @@ required_dirs=/dev/virtio-ports/
 		return fmt.Errorf("Failed to write file %q: %w", filepath.Join(g.sourceDir, "/etc/init.d/incus-agent-setup"), err)
 	}
 
-	err = os.Symlink("/etc/init.d/incus-agent-setup", filepath.Join(g.sourceDir, "/etc/runlevels/default/incus-agent-setup"))
+	err = os.Symlink("/etc/init.d/incus-agent-setup", filepath.Join(g.sourceDir, "/etc/runlevels/boot/incus-agent-setup"))
 	if err != nil {
-		return fmt.Errorf("Failed to create symlink %q: %w", filepath.Join(g.sourceDir, "/etc/runlevels/default/incus-agent-setup"), err)
+		return fmt.Errorf("Failed to create symlink %q: %w", filepath.Join(g.sourceDir, "/etc/runlevels/boot/incus-agent-setup"), err)
 	}
 
 	path := filepath.Join(g.sourceDir, "/usr/local/bin", "incus-agent-setup")
@@ -232,7 +324,7 @@ required_dirs=/dev/virtio-ports/
 		return fmt.Errorf("Failed to write file %q: %w", path, err)
 	}
 
-	return nil
+	return g.writeCloudInitOrderedMarker()
 }
 
 func (g *incusAgent) handleProcd() error {

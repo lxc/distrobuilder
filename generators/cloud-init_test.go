@@ -99,7 +99,7 @@ func TestCloudInitGeneratorRunIncus(t *testing.T) {
 		},
 		{
 			"meta-data",
-			`instance-id: {{ container.name }}
+			`instance-id: {{ config_get("volatile.cloud-init.instance-id", container.name) }}
 local-hostname: {{ container.name }}
 {{ config_get("user.meta-data", "") }}
 `,
