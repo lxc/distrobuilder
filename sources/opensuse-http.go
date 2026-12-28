@@ -169,9 +169,12 @@ func (s *opensuse) getPathToTarball(baseURL string, release string, arch string)
 }
 
 func (s *opensuse) getTarballName(u *url.URL, release, arch string) (string, error) {
-	doc, err := htmlquery.LoadURL(u.String())
+	// Listings are only served with a trailing slash.
+	listURL := u.String() + "/"
+
+	doc, err := htmlquery.LoadURL(listURL)
 	if err != nil {
-		return "", fmt.Errorf("Failed to load URL %q: %w", u.String(), err)
+		return "", fmt.Errorf("Failed to load URL %q: %w", listURL, err)
 	}
 
 	if doc == nil {
