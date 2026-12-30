@@ -53,7 +53,6 @@ __attribute__((constructor)) void init(void) {
 import "C"
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"embed"
@@ -565,9 +564,9 @@ func getDefinition(fname string, options []string) (*shared.Definition, error) {
 	// Read the provided file, or if none was given, read from stdin
 	var buf bytes.Buffer
 	if fname == "" || fname == "-" {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			buf.WriteString(scanner.Text())
+		_, err := io.Copy(&buf, os.Stdin)
+		if err != nil {
+			return nil, err
 		}
 	} else {
 		f, err := os.Open(fname)
