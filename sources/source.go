@@ -29,8 +29,8 @@ var downloaders = map[string]func() downloader{
 	"alpinelinux-http":     func() downloader { return &alpineLinux{} },
 	"alt-http":             func() downloader { return &altLinux{} },
 	"apertis-http":         func() downloader { return &apertis{} },
-	"archlinux-http":       func() downloader { return &archlinux{} },
 	"archbootstrap":        func() downloader { return &archbootstrap{} },
+	"archlinux-http":       func() downloader { return &archlinux{} },
 	"busybox":              func() downloader { return &busybox{} },
 	"centos-http":          func() downloader { return &centOS{} },
 	"debootstrap":          func() downloader { return &debootstrap{} },
@@ -47,11 +47,11 @@ var downloaders = map[string]func() downloader{
 	"rockylinux-http":      func() downloader { return &rockylinux{} },
 	"rootfs-http":          func() downloader { return &rootfs{} },
 	"rpmbootstrap":         func() downloader { return &rpmbootstrap{} },
+	"slackware-http":       func() downloader { return &slackware{} },
 	"springdalelinux-http": func() downloader { return &springdalelinux{} },
 	"ubuntu-http":          func() downloader { return &ubuntu{} },
 	"voidlinux-http":       func() downloader { return &voidlinux{} },
 	"vyos-http":            func() downloader { return &vyos{} },
-	"slackware-http":       func() downloader { return &slackware{} },
 }
 
 // Load loads and initializes a downloader.

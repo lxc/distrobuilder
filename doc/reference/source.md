@@ -19,11 +19,14 @@ source:
 The `downloader` field defines a downloader which pulls a rootfs image which will be used as a starting point.
 It needs to be one of
 
+* `almalinux-http`
 * `alpaquita-http`
 * `alpinelinux-http`
 * `alt-http`
 * `apertis-http`
+* `archbootstrap`
 * `archlinux-http`
+* `busybox`
 * `centos-http`
 * `debootstrap`
 * `docker-http`
@@ -35,9 +38,15 @@ It needs to be one of
 * `opensuse-http`
 * `openwrt-http`
 * `oraclelinux-http`
+* `plamolinux-http`
+* `rockylinux-http`
 * `rootfs-http`
+* `rpmbootstrap`
+* `slackware-http`
+* `springdalelinux-http`
 * `ubuntu-http`
 * `voidlinux-http`
+* `vyos-http`
 
 The `url` field defines the URL or mirror of the rootfs image.
 Although this field is not required, most downloaders will need it. The `rootfs-http` downloader also supports local image files when prefixed with `file://`, e.g. `url: file:///home/user/image.tar.gz` or `url: file:///home/user/image.squashfs`.
