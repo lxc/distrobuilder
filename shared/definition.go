@@ -362,29 +362,29 @@ func (d *Definition) Validate() error {
 		"alpinelinux-http",
 		"alt-http",
 		"apertis-http",
-		"archlinux-http",
 		"archbootstrap",
+		"archlinux-http",
 		"busybox",
 		"centos-http",
-		"springdalelinux-http",
 		"debootstrap",
-		"rpmbootstrap",
-		"fedora-http",
-		"gentoo-http",
-		"ubuntu-http",
 		"docker-http",
-		"oraclelinux-http",
+		"fedora-http",
+		"funtoo-http",
+		"gentoo-http",
+		"nixos-http",
 		"openeuler-http",
 		"opensuse-http",
 		"openwrt-http",
+		"oraclelinux-http",
 		"plamolinux-http",
-		"voidlinux-http",
-		"funtoo-http",
-		"rootfs-http",
 		"rockylinux-http",
-		"vyos-http",
+		"rootfs-http",
+		"rpmbootstrap",
 		"slackware-http",
-		"nixos-http",
+		"springdalelinux-http",
+		"ubuntu-http",
+		"voidlinux-http",
+		"vyos-http",
 	}
 
 	if !slices.Contains(validDownloaders, strings.TrimSpace(d.Source.Downloader)) {
@@ -393,19 +393,19 @@ func (d *Definition) Validate() error {
 
 	if d.Packages.Manager != "" {
 		validManagers := []string{
+			"anise",
 			"apk",
 			"apt",
 			"dnf",
 			"egoportage",
+			"equo",
 			"opkg",
 			"pacman",
 			"portage",
-			"yum",
-			"equo",
-			"xbps",
-			"zypper",
-			"anise",
 			"slackpkg",
+			"xbps",
+			"yum",
+			"zypper",
 		}
 
 		if !slices.Contains(validManagers, strings.TrimSpace(d.Packages.Manager)) {
@@ -442,15 +442,15 @@ func (d *Definition) Validate() error {
 	}
 
 	validGenerators := []string{
-		"dump",
+		"cloud-init",
 		"copy",
-		"template",
+		"dump",
+		"fstab",
 		"hostname",
 		"hosts",
 		"remove",
-		"cloud-init",
 		"incus-agent",
-		"fstab",
+		"template",
 	}
 
 	for _, file := range d.Files {
@@ -466,12 +466,12 @@ func (d *Definition) Validate() error {
 		"archlinux",
 		"centos",
 		"debian",
+		"funtoo",
 		"gentoo",
 		"openwrt",
 		"plamolinux",
-		"voidlinux",
-		"funtoo",
 		"slackware",
+		"voidlinux",
 	}
 
 	architectureMap := strings.TrimSpace(d.Mappings.ArchitectureMap)
