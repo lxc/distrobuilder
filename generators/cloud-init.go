@@ -90,7 +90,7 @@ func (g *cloudInit) RunIncus(img *image.IncusImage, target shared.DefinitionTarg
 		properties["default"] = `#cloud-config
 {}`
 	case "meta-data":
-		content = `instance-id: {{ container.name }}
+		content = `instance-id: {{ config_get("volatile.cloud-init.instance-id", container.name) }}
 local-hostname: {{ container.name }}
 {{ config_get("user.meta-data", "") }}
 `
